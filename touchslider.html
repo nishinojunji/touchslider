@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>スライドお絵描き</title>
+  <title>左下パッドでお絵描き</title>
   <style>
     body {
       margin: 0;
       padding: 0;
-      overflow: hidden; /* 画面のスクロールを防止 */
+      overflow: hidden;
       background-color: #1e1e2e;
       display: flex;
       flex-direction: column;
@@ -16,16 +16,17 @@
       justify-content: center;
       height: 100vh;
       font-family: sans-serif;
-      color: #ffffff;
+      user-select: none;
     }
     canvas {
       background-color: #ffffff;
       box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
-      touch-action: none; /* スマホでのデフォルトのタッチ操作（引っ張って更新など）を無効化 */
+      touch-action: none;
     }
     #controls {
       position: absolute;
       top: 15px;
+      right: 15px;
       display: flex;
       gap: 10px;
       z-index: 10;
@@ -43,145 +44,227 @@
     button:active {
       transform: scale(0.95);
     }
+
+    /* 左下のタッチ操作エリア */
+    #touchPad {
+      position: absolute;
+      bottom: 25px;
+      left: 25px;
+      width: 140px;
+      height: 140px;
+      background-color: rgba(40, 42, 54, 0.75);
+      border: 3px solid rgba(255, 255, 255, 0.4);
+      border-radius: 50%;
+      touch-action: none;
+      z-index: 20;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    }
+    /* パッド内の十字ガイド線 */
+    #touchPad::before, #touchPad::after {
+      content: '';
+      position: absolute;
+      background-color: rgba(255, 255, 255, 0.15);
+    }
+    #touchPad::before {
+      top: 50%; left: 10%; right: 10%; height: 1px;
+    }
+    #touchPad::after {
+      left: 50%; top: 10%; bottom: 10%; width: 1px;
+    }
+    /* タッチ位置（指）を示すマーク */
+    #touchMarker {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 36px;
+      height: 36px;
+      background-color: #ff4757;
+      border: 3px solid #ffffff;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none; /* マーク自体がタッチ判定を邪魔しないようにする */
+      box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+      transition: transform 0.05s ease-out;
+    }
+    /* 描画キャンバス上の現在地マーク */
+    #cursorMarker {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border: 2px solid #2ed573;
+      background-color: rgba(46, 213, 115, 0.4);
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 5;
+    }
   </style>
 </head>
 <body>
 
   <div id="controls">
-    <button id="clearBtn">リセット</button>
     <button id="stopBtn" style="background-color: #5555ff;">一時停止 / 再開</button>
+    <button id="clearBtn">リセット</button>
   </div>
+
+  <!-- 描画キャンバス -->
   <canvas id="drawCanvas"></canvas>
+  <!-- キャンバス上のペンの現在地マーク -->
+  <div id="cursorMarker"></div>
+
+  <!-- 左下のタッチ操作エリアとマーク -->
+  <div id="touchPad">
+    <div id="touchMarker"></div>
+  </div>
 
   <script>
     const canvas = document.getElementById('drawCanvas');
     const ctx = canvas.getContext('2d');
     const clearBtn = document.getElementById('clearBtn');
     const stopBtn = document.getElementById('stopBtn');
+    const touchPad = document.getElementById('touchPad');
+    const touchMarker = document.getElementById('touchMarker');
+    const cursorMarker = document.getElementById('cursorMarker');
 
-    // キャンバスサイズを画面に合わせる
+    // キャンバスサイズ設定
     canvas.width = window.innerWidth * 0.95;
-    canvas.height = window.innerHeight * 0.90;
+    canvas.height = window.innerHeight * 0.92;
 
     // 点の初期設定
     let x = canvas.width / 2;
     let y = canvas.height / 2;
-    const speed = 3; // 移動スピード
-    let dx = 0; // X方向の移動量
-    let dy = 0; // Y方向の移動量
+    const speed = 2.5;
+    let dx = 0;
+    let dy = 0;
     let isPaused = false;
 
-    // 軌跡のスタイル設定
+    // 軌跡のスタイル
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#ff4757'; // 線の色
+    ctx.strokeStyle = '#ff4757';
 
-    // タッチ（またはクリック）開始位置の記録用
-    let startX = 0;
-    let startY = 0;
+    // キャンバス上の現在地マークの位置を更新する関数
+    function updateCursorMark() {
+      const rect = canvas.getBoundingClientRect();
+      cursorMarker.style.left = (rect.left + x) + 'px';
+      cursorMarker.style.top = (rect.top + y) + 'px';
+    }
 
-    // --- タッチ操作（スマホ・タブレット用） ---
-    canvas.addEventListener('touchstart', (e) => {
-      startX = e.touches[0].clientX;
-      startY = e.touches[0].clientY;
-    }, { passive: false });
+    // パッドの中心座標を取得してスライド方向を判定する関数
+    function handlePadInput(clientX, clientY) {
+      const rect = touchPad.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
 
-    canvas.addEventListener('touchmove', (e) => {
-      e.preventDefault(); // スクロール防止
-      if (isPaused) return;
+      const diffX = clientX - centerX;
+      const diffY = clientY - centerY;
 
-      const currentX = e.touches[0].clientX;
-      const currentY = e.touches[0].clientY;
-      updateDirection(startX, startY, currentX, currentY);
-    }, { passive: false });
+      // マークの可動域をパッドの半径内に制限
+      const maxRadius = rect.width / 2 - 18;
+      const distance = Math.hypot(diffX, diffY);
+      let markerX = diffX;
+      let markerY = diffY;
 
-    // --- マウス操作（PC確認用） ---
-    let isMouseDown = false;
-    canvas.addEventListener('mousedown', (e) => {
-      isMouseDown = true;
-      startX = e.clientX;
-      startY = e.clientY;
-    });
+      if (distance > maxRadius) {
+        markerX = (diffX / distance) * maxRadius;
+        markerY = (diffY / distance) * maxRadius;
+      }
 
-    canvas.addEventListener('mousemove', (e) => {
-      if (!isMouseDown || isPaused) return;
-      updateDirection(startX, startY, e.clientX, e.clientY);
-    });
+      // 左下パッド内の赤いマークを指の位置に移動
+      touchMarker.style.transform = `translate(calc(-50% + ${markerX}px), calc(-50% + ${markerY}px))`;
 
-    window.addEventListener('mouseup', () => {
-      isMouseDown = false;
-    });
+      // 中心付近（デッドゾーン）なら停止または維持（15px以上で方向決定）
+      if (distance < 15) return;
 
-    // スライド方向から上下左右を判定する関数
-    function updateDirection(sX, sY, eX, eY) {
-      const diffX = eX - sX;
-      const diffY = eY - sY;
-
-      // 誤作動防止のため、10px以上スライドしたら反応する
-      if (Math.abs(diffX) < 10 && Math.abs(diffY) < 10) return;
-
-      // 横の移動量と縦の移動量を比較して4方向を決定
       if (Math.abs(diffX) > Math.abs(diffY)) {
-        // 左右の移動
         dx = diffX > 0 ? speed : -speed;
         dy = 0;
       } else {
-        // 上下の移動
         dx = 0;
         dy = diffY > 0 ? speed : -speed;
       }
-      
-      // 連続して方向転換しやすいように基準点を更新
-      startX = eX;
-      startY = eY;
     }
 
-    // アニメーション（描画）ループ
+    // 指を離したときにパッドのマークを中央に戻す（移動は継続）
+    function resetPadMarker() {
+      touchMarker.style.transform = `translate(-50%, -50%)`;
+    }
+
+    // --- タッチ操作（左下パッド） ---
+    touchPad.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      handlePadInput(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+
+    touchPad.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      handlePadInput(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+
+    touchPad.addEventListener('touchend', resetPadMarker);
+    touchPad.addEventListener('touchcancel', resetPadMarker);
+
+    // --- マウス操作（PC確認用） ---
+    let isMouseDown = false;
+    touchPad.addEventListener('mousedown', (e) => {
+      isMouseDown = true;
+      handlePadInput(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isMouseDown) return;
+      handlePadInput(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (isMouseDown) {
+        isMouseDown = false;
+        resetPadMarker();
+      }
+    });
+
+    // 描画ループ
     function draw() {
       if (!isPaused && (dx !== 0 || dy !== 0)) {
         ctx.beginPath();
-        ctx.moveTo(x, y); // 移動前の位置
+        ctx.moveTo(x, y);
 
         x += dx;
         y += dy;
 
-        // 画面の端で止まる処理
         if (x < 0) x = 0;
         if (x > canvas.width) x = canvas.width;
         if (y < 0) y = 0;
         if (y > canvas.height) y = canvas.height;
 
-        ctx.lineTo(x, y); // 移動後の位置まで線を引く
+        ctx.lineTo(x, y);
         ctx.stroke();
+        updateCursorMark();
       }
       requestAnimationFrame(draw);
     }
 
-    // 初期位置に小さな点を打っておく
-    ctx.fillStyle = '#ff4757';
-    ctx.beginPath();
-    ctx.arc(x, y, 2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // ループ開始
+    // 初期化
+    updateCursorMark();
     draw();
 
-    // リセットボタンの処理
+    // リセットボタン
     clearBtn.addEventListener('click', () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       x = canvas.width / 2;
       y = canvas.height / 2;
       dx = 0;
       dy = 0;
-      ctx.beginPath();
-      ctx.arc(x, y, 2, 0, Math.PI * 2);
-      ctx.fill();
+      updateCursorMark();
     });
 
-    // 一時停止 / 再開ボタンの処理
+    // 一時停止 / 再開ボタン
     stopBtn.addEventListener('click', () => {
       isPaused = !isPaused;
     });
+
+    // ウィンドウサイズ変更時にマーク位置を再調整
+    window.addEventListener('resize', updateCursorMark);
   </script>
 </body>
 </html>
