@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>スライドお絵描き</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden; /* 画面のスクロールを防止 */
+      background-color: #1e1e2e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: sans-serif;
+      color: #ffffff;
+    }
+    canvas {
+      background-color: #ffffff;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+      touch-action: none; /* スマホでのデフォルトのタッチ操作（引っ張って更新など）を無効化 */
+    }
+    #controls {
+      position: absolute;
+      top: 15px;
+      display: flex;
+      gap: 10px;
+      z-index: 10;
+    }
+    button {
+      padding: 8px 16px;
+      font-size: 14px;
+      border: none;
+      border-radius: 5px;
+      background-color: #ff5555;
+      color: white;
+      cursor: pointer;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+    }
+    button:active {
+      transform: scale(0.95);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="controls">
+    <button id="clearBtn">リセット</button>
+    <button id="stopBtn" style="background-color: #5555ff;">一時停止 / 再開</button>
+  </div>
+  <canvas id="drawCanvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById('drawCanvas');
+    const ctx = canvas.getContext('2d');
+    const clearBtn = document.getElementById('clearBtn');
+    const stopBtn = document.getElementById('stopBtn');
+
+    // キャンバスサイズを画面に合わせる
+    canvas.width = window.innerWidth * 0.95;
+    canvas.height = window.innerHeight * 0.90;
+
+    // 点の初期設定
+    let x = canvas.width / 2;
+    let y = canvas.height / 2;
+    const speed = 3; // 移動スピード
+    let dx = 0; // X方向の移動量
+    let dy = 0; // Y方向の移動量
+    let isPaused = false;
+
+    // 軌跡のスタイル設定
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#ff4757'; // 線の色
+
+    // タッチ（またはクリック）開始位置の記録用
+    let startX = 0;
+    let startY = 0;
+
+    // --- タッチ操作（スマホ・タブレット用） ---
+    canvas.addEventListener('touchstart', (e) => {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (e) => {
+      e.preventDefault(); // スクロール防止
+      if (isPaused) return;
+
+      const currentX = e.touches[0].clientX;
+      const currentY = e.touches[0].clientY;
+      updateDirection(startX, startY, currentX, currentY);
+    }, { passive: false });
+
+    // --- マウス操作（PC確認用） ---
+    let isMouseDown = false;
+    canvas.addEventListener('mousedown', (e) => {
+      isMouseDown = true;
+      startX = e.clientX;
+      startY = e.clientY;
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+      if (!isMouseDown || isPaused) return;
+      updateDirection(startX, startY, e.clientX, e.clientY);
+    });
+
+    window.addEventListener('mouseup', () => {
+      isMouseDown = false;
+    });
+
+    // スライド方向から上下左右を判定する関数
+    function updateDirection(sX, sY, eX, eY) {
+      const diffX = eX - sX;
+      const diffY = eY - sY;
+
+      // 誤作動防止のため、10px以上スライドしたら反応する
+      if (Math.abs(diffX) < 10 && Math.abs(diffY) < 10) return;
+
+      // 横の移動量と縦の移動量を比較して4方向を決定
+      if (Math.abs(diffX) > Math.abs(diffY)) {
+        // 左右の移動
+        dx = diffX > 0 ? speed : -speed;
+        dy = 0;
+      } else {
+        // 上下の移動
+        dx = 0;
+        dy = diffY > 0 ? speed : -speed;
+      }
+      
+      // 連続して方向転換しやすいように基準点を更新
+      startX = eX;
+      startY = eY;
+    }
+
+    // アニメーション（描画）ループ
+    function draw() {
+      if (!isPaused && (dx !== 0 || dy !== 0)) {
+        ctx.beginPath();
+        ctx.moveTo(x, y); // 移動前の位置
+
+        x += dx;
+        y += dy;
+
+        // 画面の端で止まる処理
+        if (x < 0) x = 0;
+        if (x > canvas.width) x = canvas.width;
+        if (y < 0) y = 0;
+        if (y > canvas.height) y = canvas.height;
+
+        ctx.lineTo(x, y); // 移動後の位置まで線を引く
+        ctx.stroke();
+      }
+      requestAnimationFrame(draw);
+    }
+
+    // 初期位置に小さな点を打っておく
+    ctx.fillStyle = '#ff4757';
+    ctx.beginPath();
+    ctx.arc(x, y, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ループ開始
+    draw();
+
+    // リセットボタンの処理
+    clearBtn.addEventListener('click', () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      x = canvas.width / 2;
+      y = canvas.height / 2;
+      dx = 0;
+      dy = 0;
+      ctx.beginPath();
+      ctx.arc(x, y, 2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // 一時停止 / 再開ボタンの処理
+    stopBtn.addEventListener('click', () => {
+      isPaused = !isPaused;
+    });
+  </script>
+</body>
+</html>
